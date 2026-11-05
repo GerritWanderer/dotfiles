@@ -27,3 +27,5 @@ scripts
 .ssh
 .envrc.example
 .local/state/omarchy
+.pi/prompts
+openspec
