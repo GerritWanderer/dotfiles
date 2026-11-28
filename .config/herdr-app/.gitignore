@@ -1,0 +1,25 @@
+# Runtime state & bookkeeping
+view.json
+window.json
+windows.json
+shared.json
+shared.json.corrupt-*
+seen.json
+installed.json
+data/
+telemetry/
+update-notes.json
+update-notes-cache.md
+update-notes-media/
+layouts/.state/
+
+# Generated / rewritten on every start
+AGENTS.md
+*.d.ts
+frame/
+icons/
+
+# Error & reset backups
+*.error
+*.reset-*
+*.old-*
