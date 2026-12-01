@@ -1,5 +1,4 @@
 [tools]
-cliamp = "latest"
 cloud-sql-proxy = "latest"
 direnv = "latest"
 fd = "latest"
