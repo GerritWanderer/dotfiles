@@ -10,7 +10,7 @@
       "id": "tabs",
       "type": "block",
       "content": {
-        "mod": "terminals-bar"
+        "mod": "terminals-bar-custom"
       },
       "size": {
         "px": 38
