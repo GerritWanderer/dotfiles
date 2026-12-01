@@ -1,0 +1,20 @@
+[tools]
+cliamp = "latest"
+cloud-sql-proxy = "latest"
+direnv = "latest"
+fd = "latest"
+fzf = "latest"
+gcloud = "latest"
+gh = "latest"
+lazygit = "latest"
+neovim = "latest"
+node = "lts"
+"npm:@fission-ai/openspec" = "latest"
+opencode = "latest"
+python = "3.12"
+ripgrep = "latest"
+starship = "latest"
+tree-sitter = "latest"
+
+[env]
+CLOUDSDK_PYTHON = "{{ env.HOME }}/.local/share/mise/installs/python/3.12/bin/python3"
