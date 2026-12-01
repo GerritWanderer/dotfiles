@@ -11,10 +11,34 @@ import shutil
 import subprocess
 import sys
 
-MAX_CHANGED_LINES = 2000
 PR_AGENT_EXECUTABLE = Path("/home/gerrit/.local/bin/pr-agent")
 PACKAGE_ROOT = Path("/home/gerrit/Work/tries/pr-agent/pr_agent")
-USAGE = "python preflight.py --repo PATH [--base LOCAL_BRANCH]"
+USAGE = "python preflight.py --repo PATH [--base LOCAL_BRANCH] | --print-review-globs"
+
+REVIEW_GLOBS = [
+    "vendor/**",
+    "openspec/**",
+    "*.md",
+    "**/*.md",
+    "package-lock.json",
+    "**/package-lock.json",
+    "yarn.lock",
+    "**/yarn.lock",
+    "pnpm-lock.yaml",
+    "**/pnpm-lock.yaml",
+    "Cargo.lock",
+    "**/Cargo.lock",
+    "Gemfile.lock",
+    "**/Gemfile.lock",
+    "poetry.lock",
+    "**/poetry.lock",
+    "uv.lock",
+    "**/uv.lock",
+    "composer.lock",
+    "**/composer.lock",
+    "go.sum",
+    "**/go.sum",
+]
 
 # These files define the audited configuration layers and local-provider behavior.
 # Stop if they change. A new installation requires another read-only audit.
@@ -151,7 +175,7 @@ def probe():
 
     from pr_agent.algo.cli_args import CliArgs
     from pr_agent.algo.utils import update_settings_from_args
-    overrides = ['--ignore.glob=["vendor/**","openspec/**"]', '--config.propagate_tool_errors=true']
+    overrides = ['--ignore.glob=' + json.dumps(request["review_globs"]), '--config.propagate_tool_errors=true']
     if not CliArgs.validate_user_args(overrides)[0]:
         fail("unsupported_cli_overrides", "The installed CLI does not permit the required ignore and error-propagation overrides.")
     if update_settings_from_args(overrides):
@@ -338,6 +362,7 @@ def package_probe(repo, base=None, files=None, head=None, base_head=None):
                 "repo": str(repo), "base": base, "files": files or [],
                 "head": head, "base_head": base_head,
                 "package_root": str(PACKAGE_ROOT), "audited_sources": AUDITED_SOURCES,
+                "review_globs": REVIEW_GLOBS,
             }, ensure_ascii=True).encode("utf-8"),
             stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60,
         )
@@ -432,9 +457,9 @@ def check_clean(repo, data, outputs):
 
 def checked_output_paths(repo, values):
     if not isinstance(values, dict) or set(values) != {"review", "improve", "describe"}:
-        raise Failure("invalid_probe_output", "The package probe did not resolve all three output paths.")
-    paths = {}
-    for key, value in values.items():
+        raise Failure("invalid_probe_output", "The package probe did not resolve all three provider output paths.")
+
+    def resolve_output(value):
         if not isinstance(value, str) or not value or "\0" in value:
             raise Failure("invalid_output_path", "A local output path is invalid.")
         path = (repo / value).resolve()
@@ -442,7 +467,13 @@ def checked_output_paths(repo, values):
             raise Failure("unsupported_external_output_path", "Local output paths must resolve inside the canonical reviewed repository.")
         if path == repo or path.is_dir():
             raise Failure("invalid_output_path", "A local output path refers to a directory.")
-        paths[key] = path
+        return path
+
+    values = dict(values)
+    paths = {key: resolve_output(value) for key, value in values.items()}
+    review = paths["review"]
+    values["review_json"] = str(review.with_name(review.name + ".json"))
+    paths["review_json"] = resolve_output(values["review_json"])
     git_dir = Path(git_line(repo, "rev-parse", "--absolute-git-dir")).resolve()
     for path in paths.values():
         if path == repo / ".git" or path.is_relative_to(git_dir):
@@ -458,6 +489,13 @@ def checked_output_paths(repo, values):
                 raise Failure("tracked_output_collision", "A local output path is tracked or resolves to a tracked source file.", 1)
             if tracked.exists() and path.exists() and os.path.samefile(tracked, path):
                 raise Failure("tracked_output_collision", "A local output path is a hard link to a tracked source file.", 1)
+    review_json = paths["review_json"]
+    for key in ("review", "improve", "describe"):
+        path = paths[key]
+        if review_json == path or (
+            review_json.exists() and path.exists() and os.path.samefile(review_json, path)
+        ):
+            raise Failure("output_path_collision", "The review JSON path must not alias a Markdown output.")
     return paths
 
 
@@ -506,8 +544,8 @@ def empty_result():
         "repo": None, "branch": None, "base": None, "head": None,
         "base_head": None, "merge_base": None, "commits": None,
         "changed_files": 0, "reviewable_files": [], "changed_lines": 0,
-        "max_changed_lines": MAX_CHANGED_LINES, "excluded_files": [],
-        "output_paths": {"review": None, "improve": None, "describe": None},
+        "excluded_files": [],
+        "output_paths": {"review": None, "improve": None, "describe": None, "review_json": None},
         "filter_source": None,
     }
 
@@ -565,7 +603,7 @@ def evaluate(repo_path, base, result):
         raise Failure("no_branch_commits", "The current branch has no commits outside the local base.", 1)
 
     config = package_probe(repo)
-    result["output_paths"] = config["output_paths"]
+    result["output_paths"].update(config["output_paths"])
     result["filter_source"] = config["filter_source"]
     outputs = checked_output_paths(repo, config["output_paths"])
     result["output_paths"] = {key: str(path) for key, path in outputs.items()}
@@ -597,12 +635,12 @@ def evaluate(repo_path, base, result):
         raise Failure("incomplete_provider_diff", "The package probe omitted changed files.")
     if git_line(repo, "rev-parse", "HEAD^{commit}") != result["head"] or git_line(repo, "rev-parse", base_ref + "^{commit}") != result["base_head"] or git_line(repo, "symbolic-ref", "--quiet", "--short", "HEAD") != result["branch"] or status(repo) != initial_status:
         raise Failure("repository_changed", "The branch or working tree changed during preflight.")
-    checked_output_paths(repo, config["output_paths"])
+    if checked_output_paths(repo, config["output_paths"]) != outputs:
+        raise Failure("configuration_changed", "Local output paths changed during preflight.")
     if not result["reviewable_files"]:
-        raise Failure("no_reviewable_input", "No reviewable UTF-8 text patch remains after the installed shared filters.", 1)
-    if result["changed_lines"] > MAX_CHANGED_LINES:
-        raise Failure("changed_line_limit_exceeded", "The reviewable patch exceeds the fixed 2000 added-plus-deleted-line limit. This cap is not a token guarantee.", 1)
-    result.update(ok=True, reason="ok", message="Clean local feature branch is within the 2000 changed-line limit. This cap is not a token guarantee.")
+        result.update(ok=True, reason="no_reviewable_input", message="No reviewable UTF-8 text patch remains after the installed shared filters.", changed_lines=0)
+        return
+    result.update(ok=True, reason="ok", message="Clean local feature branch is ready for review.")
 
 
 def main(argv=None):
@@ -610,9 +648,15 @@ def main(argv=None):
     code = 2
     try:
         parser = JsonParser(add_help=False, allow_abbrev=False)
-        parser.add_argument("--repo", required=True)
+        parser.add_argument("--repo")
         parser.add_argument("--base")
+        parser.add_argument("--print-review-globs", action="store_true")
         args = parser.parse_args(argv)
+        if args.print_review_globs:
+            print(json.dumps(REVIEW_GLOBS, ensure_ascii=True))
+            return 0
+        if not args.repo:
+            raise Failure("usage_error", "the following arguments are required: --repo. Usage: " + USAGE)
         evaluate(args.repo, args.base, result)
         code = 0
     except Failure as exc:

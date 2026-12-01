@@ -1,0 +1,9 @@
+{
+  "place": "none",
+  "title": "Leader",
+  "overlay": {
+    "kind": "dialog",
+    "width": 320,
+    "height": 330
+  }
+}
